@@ -1,0 +1,12 @@
+[Unit]
+Description=Disable bcmdhd Wi-Fi power_save on wlan0
+After=network-online.target NetworkManager.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'for i in 1 2 3 4 5; do [ -d /sys/class/net/wlan0 ] && break; sleep 1; done; /usr/sbin/iw dev wlan0 set power_save off || true'
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

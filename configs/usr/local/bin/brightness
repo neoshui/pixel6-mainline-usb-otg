@@ -1,0 +1,16 @@
+#!/bin/sh
+BL=/sys/class/backlight/1c2c0000.dsi.0
+MAX=$(cat "$BL/max_brightness")
+if [ -z "$1" ]; then
+    CUR=$(cat "$BL/brightness")
+    echo "$CUR / $MAX ($((CUR * 100 / MAX))%)"
+    exit 0
+fi
+VAL="$1"
+case "$VAL" in
+    *%) PCT=${VAL%\%}; VAL=$((MAX * PCT / 100)) ;;
+esac
+[ "$VAL" -lt 100 ] && VAL=100
+[ "$VAL" -gt "$MAX" ] && VAL=$MAX
+echo "$VAL" > "$BL/brightness"
+echo "Brightness set to $VAL / $MAX ($((VAL * 100 / MAX))%)"

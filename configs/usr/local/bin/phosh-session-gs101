@@ -1,0 +1,10 @@
+#!/bin/sh
+export LANG=C.UTF-8
+export XDG_CURRENT_DESKTOP=Phosh:GNOME
+export XDG_SESSION_DESKTOP=phosh
+export XDG_SESSION_TYPE=wayland
+export LD_LIBRARY_PATH=/opt/mesa-gs101/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
+export GBM_BACKENDS_PATH=/opt/mesa-gs101/lib/gbm
+export WLR_DRM_DEVICES=/dev/dri/card0:/dev/dri/card1
+export WLR_RENDERER=gles2
+exec /usr/bin/phoc -S -C /etc/phosh/phoc.ini -E "env -u LD_LIBRARY_PATH -u GBM_BACKENDS_PATH XDG_CURRENT_DESKTOP=Phosh:GNOME XDG_SESSION_DESKTOP=phosh XDG_SESSION_TYPE=wayland GSK_RENDERER=cairo GDK_BACKEND=wayland /usr/libexec/phosh"

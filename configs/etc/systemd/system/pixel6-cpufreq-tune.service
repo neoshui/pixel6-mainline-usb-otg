@@ -1,0 +1,10 @@
+[Unit]
+Description=Pixel 6 GS101 schedutil 10ms rate limit (reduce ACPM IPC stutter)
+After=multi-user.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'echo 10000 > /sys/devices/system/cpu/cpufreq/schedutil/rate_limit_us'
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,40 @@
+--- /dev/fd/62	2026-12-20 20:36:28.125806320 +0800
++++ /dev/fd/53	2026-12-20 20:36:28.125806320 +0800
+@@ -1099,6 +1099,12 @@
+ 		#size-cells = <0x01>;
+ 		ranges;
+ 
++		xhci-dma@c0000000 {
++			compatible = "restricted-dma-pool";
++			reg = <0x00 0xc0000000 0x2000000>;
++			phandle = <0xfa>;
++		};
++
+ 		gsa@90200000 {
+ 			reg = <0x00 0x90200000 0x400000>;
+ 			no-map;
+@@ -3720,6 +3726,7 @@
+ 
+ 		usb@11110000 {
+ 			compatible = "google,gs101-dwusb3";
++			memory-region = <0xfa>;
+ 			ranges = <0x00 0x11110000 0x10000>;
+ 			clocks = <0x9e 0x2a 0x9e 0x0f 0x9e 0x27 0x9e 0x28>;
+ 			clock-names = "bus_early", "susp_clk", "link_aclk", "link_pclk";
+@@ -3731,6 +3738,7 @@
+ 
+ 			usb@0 {
+ 				compatible = "snps,dwc3";
++				memory-region = <0xfa>;
+ 				reg = <0x00 0x10000>;
+ 				clocks = <0x9e 0x2c>;
+ 				clock-names = "ref";
+@@ -3744,7 +3752,7 @@
+ 				dr_mode = "otg";
+ 				usb-role-switch;
+ 				role-switch-default-mode = "peripheral";
+-				maximum-speed = "super-speed-plus";
++				maximum-speed = "super-speed";
+ 
+ 				port {
+ 

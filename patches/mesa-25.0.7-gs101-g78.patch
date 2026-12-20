@@ -1,0 +1,35 @@
+--- a/src/panfrost/lib/pan_props.h
++++ b/src/panfrost/lib/pan_props.h
+@@ -72,6 +72,9 @@
+        * size for the entire framebuffer be selected by the driver
+        */
+       bool no_hierarchical_tiling;
++
++      /* Transaction elimination (tile CRCs) corrupts rendering */
++      bool no_crc;
+    } quirks;
+ };
+ 
+--- a/src/panfrost/lib/pan_props.c
++++ b/src/panfrost/lib/pan_props.c
+@@ -67,6 +67,8 @@
+         MODEL(0x7402, 0, "G52 r1", "TGOx", HAS_ANISO,         16384, {}),
+         MODEL(0x9091, 0, "G57",    "TNAx", HAS_ANISO,         16384, {}),
+         MODEL(0x9093, 0, "G57",    "TNAx", HAS_ANISO,         16384, {}),
++        /* Google Tensor (gs101) Mali-G78 MP20, GPU ID 0x9202 */
++        MODEL(0x9202, 0, "G78",    "TNAx", HAS_ANISO,         16384, { .no_crc = true }),
+ 
+         MODEL(0xa867, 0, "G610",   "TVIx", HAS_ANISO,         32768, {}),
+         MODEL(0xac74, 0, "G310",   "TVAx", HAS_ANISO,         16384, {}),
+--- a/src/gallium/drivers/panfrost/pan_resource.c
++++ b/src/gallium/drivers/panfrost/pan_resource.c
+@@ -535,6 +535,9 @@
+    unsigned bytes_per_pixel = MAX2(pres->base.nr_samples, 1) *
+                               util_format_get_blocksize(pres->base.format);
+ 
++   if (dev->model->quirks.no_crc)
++      return false;
++
+    return pres->base.bind & PIPE_BIND_RENDER_TARGET && panfrost_is_2d(pres) &&
+           bytes_per_pixel <= bytes_per_pixel_max &&
+           pres->base.last_level == 0 && !(dev->debug & PAN_DBG_NO_CRC);

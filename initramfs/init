@@ -1,0 +1,84 @@
+#!/bin/busybox sh
+BB=/bin/busybox
+$BB mkdir -p /bin /sbin /usr/bin /usr/sbin /proc /sys /dev /newroot
+$BB --install -s /bin
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+$BB mount -t proc proc /proc
+$BB mount -t sysfs sysfs /sys
+$BB mount -t devtmpfs devtmpfs /dev
+
+# Load native GS101 90Hz DRM display immediately
+$BB insmod /lib/modules/drm_dma_helper.ko 2>/dev/null
+$BB insmod /lib/modules/panel-samsung-s6e3fc3.ko 2>/dev/null
+$BB insmod /lib/modules/gs101-drm.ko 2>/dev/null
+$BB sleep 1
+
+# Disable USB autosuspend globally after display is up
+echo -1 > /sys/module/usbcore/parameters/autosuspend 2>/dev/null || true
+
+$BB printf '\033[2J\033[H' > /dev/tty0
+echo "=== PIXEL 6 DEBIAN 13 ARM64 (USB-OTG BOOT, autosuspend=-1) ===" > /dev/tty0
+echo "Plug USB drive (direct or powered hub) now. Waiting up to 60s..." > /dev/tty0
+
+i=0
+while [ "$i" -lt 60 ]; do
+    role=$(cat /sys/class/typec/port0/data_role 2>/dev/null || echo "n/a")
+    pwr=$(cat /sys/class/typec/port0/power_role 2>/dev/null || echo "n/a")
+
+    # Auto DR_SWAP to host if a powered hub negotiates sink+device
+    case "$role" in
+        *"[device]"*)
+            if [ "$i" -eq 5 ] || [ "$i" -eq 10 ] || [ "$i" -eq 15 ]; then
+                case "$pwr" in
+                    *"[sink]"*)
+                        echo "[${i}s] Powered hub in sink+device -> requesting DR_SWAP to host..." > /dev/tty0
+                        echo host > /sys/class/typec/port0/data_role 2>/dev/null || true
+                        ;;
+                esac
+            fi
+            ;;
+    esac
+
+    for dev in /dev/sd[e-z][0-9]* /dev/sd[e-z]; do
+        [ -b "$dev" ] || continue
+        if $BB mount -t ext4 -o rw "$dev" /newroot 2>/dev/null; then
+            if [ -f /newroot/etc/debian_version ]; then
+                echo ">>> Found Debian on $dev! Booting Debian 13... <<<" > /dev/tty0
+                for p in /sys/bus/usb/devices/*/power/control; do
+                    echo on > "$p" 2>/dev/null || true
+                done
+                mkdir -p /newroot/etc/udev/rules.d
+                # Keep all USB hubs and hotplugged peripherals awake
+                echo 'ACTION=="add|change", SUBSYSTEM=="usb", ATTR{power/control}="on"' > /newroot/etc/udev/rules.d/99-usb-no-autosuspend.rules
+                # Disable duplicate systemd-networkd (conflicts with NetworkManager)
+                rm -f /newroot/etc/systemd/system/multi-user.target.wants/systemd-networkd.service \
+                      /newroot/etc/modprobe.d/blacklist-bcmdhd-boot.conf 2>/dev/null || true
+                rm -f /newroot/lib/modules/*/kernel/drivers/mfd/sec-acpm.ko \
+                      /newroot/lib/modules/*/kernel/drivers/firmware/samsung/exynos-acpm.ko \
+                      /newroot/lib/modules/*/kernel/drivers/clk/samsung/clk-exynos-acpm.ko \
+                      /newroot/lib/modules/*/kernel/drivers/mailbox/exynos-mailbox.ko \
+                      /newroot/lib/modules/*/kernel/drivers/power/supply/max77759_charger.ko \
+                      /newroot/lib/modules/*/kernel/drivers/gpio/gpio-max77759.ko \
+                      /newroot/lib/modules/*/kernel/drivers/nvmem/nvmem-max77759.ko 2>/dev/null || true
+                mkdir -p /newroot/lib/modules/7.2.0-rc3-g850061c79264-dirty/updates
+                cp -f /lib/modules/*.ko /newroot/lib/modules/7.2.0-rc3-g850061c79264-dirty/updates/ 2>/dev/null || true
+                $BB mount --move /dev /newroot/dev 2>/dev/null || $BB umount /dev 2>/dev/null
+                $BB umount /proc /sys 2>/dev/null
+                exec $BB switch_root /newroot /usr/lib/systemd/systemd
+            fi
+            $BB umount /newroot 2>/dev/null
+        fi
+    done
+
+    if [ $((i % 5)) -eq 4 ]; then
+        echo "[${i}s] Type-C data=$role power=$pwr | sd=$(ls /dev/sd[e-z]* 2>/dev/null || echo none)" > /dev/tty0
+    fi
+    $BB sleep 1
+    i=$((i + 1))
+done
+
+echo "TIMEOUT waiting for Debian USB drive." > /dev/tty0
+echo "P1=$($BB devmem 0x11110420 32) CRST=$($BB devmem 0x11100020 32) UTMI=$($BB devmem 0x11100050 32) HSP=$($BB devmem 0x11100054 32)" > /dev/tty0
+echo "Detected block devs: $(ls /dev/sd[e-z]* 2>/dev/null || echo none)" > /dev/tty0
+$BB dmesg | $BB grep -iE "xhci|usb 1-|usb1-port|debounce|sd[e-z]|scsi|tcpci|error" | $BB tail -n 16 > /dev/tty0 2>&1
+exec $BB sh

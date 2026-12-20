@@ -1,0 +1,557 @@
+diff --git a/drivers/phy/samsung/phy-exynos5-usbdrd.c b/drivers/phy/samsung/phy-exynos5-usbdrd.c
+index 8711a3b62..bf3faee7e 100644
+--- a/drivers/phy/samsung/phy-exynos5-usbdrd.c
++++ b/drivers/phy/samsung/phy-exynos5-usbdrd.c
+@@ -203,6 +203,10 @@
+ #define LINKCTRL_FORCE_RXELECIDLE		BIT(18)
+ #define LINKCTRL_FORCE_PHYSTATUS		BIT(17)
+ #define LINKCTRL_FORCE_PIPE_EN			BIT(16)
++#define LINKCTRL_DIS_QACT_LINKGATE		BIT(12)
++#define LINKCTRL_DIS_QACT_ID0			BIT(11)
++#define LINKCTRL_DIS_QACT_VBUS_VALID		BIT(10)
++#define LINKCTRL_DIS_QACT_BVALID		BIT(9)
+ #define LINKCTRL_FORCE_QACT			BIT(8)
+ #define LINKCTRL_BUS_FILTER_BYPASS		GENMASK(7, 4)
+ 
+@@ -236,6 +240,7 @@
+ #define UTMI_FORCE_SLEEP			BIT(0)
+ 
+ #define EXYNOS850_DRD_HSP			0x54
++#define HSP_FSVM_OUT_EN				BIT(26)
+ #define HSP_FSV_OUT_EN				BIT(24)
+ #define HSP_VBUSVLDEXTSEL			BIT(13)
+ #define HSP_VBUSVLDEXT				BIT(12)
+@@ -531,6 +536,8 @@ struct exynos5_usbdrd_phy {
+ 
+ 	struct typec_switch_dev *sw;
+ 	enum typec_orientation orientation;
++	enum phy_mode mode;
++	bool pipe3_ready;
+ };
+ 
+ static inline
+@@ -1372,6 +1379,11 @@ static void exynos2200_usbdrd_link_init(struct exynos5_usbdrd_phy *phy_drd)
+ 	 * the PHY clock is not gated by the hardware.
+ 	 */
+ 	reg = readl(regs_base + EXYNOS850_DRD_LINKCTRL);
++	reg |= LINKCTRL_DIS_QACT_LINKGATE | LINKCTRL_DIS_QACT_ID0 |
++	       LINKCTRL_DIS_QACT_VBUS_VALID | LINKCTRL_DIS_QACT_BVALID;
++	reg &= ~LINKCTRL_FORCE_QACT;
++	writel(reg, regs_base + EXYNOS850_DRD_LINKCTRL);
++	fsleep(500);
+ 	reg |= LINKCTRL_FORCE_QACT;
+ 	writel(reg, regs_base + EXYNOS850_DRD_LINKCTRL);
+ 
+@@ -1504,6 +1516,15 @@ exynos5_usbdrd_usb_v3p1_pipe_override(struct exynos5_usbdrd_phy *phy_drd)
+ 	void __iomem *regs_base = phy_drd->reg_phy;
+ 	u32 reg;
+ 
++	/* Switch link pipe pclk off PMA to suspend_clk before powering down PMA */
++	reg = readl(regs_base + EXYNOS850_DRD_CLKRST);
++	if (reg & CLKRST_LINK_PCLK_SEL) {
++		reg &= ~CLKRST_LINK_PCLK_SEL;
++		writel(reg, regs_base + EXYNOS850_DRD_CLKRST);
++		(void)readl(regs_base + EXYNOS850_DRD_CLKRST);
++		fsleep(3500);
++	}
++
+ 	/* force pipe3 signal for link */
+ 	reg = readl(regs_base + EXYNOS850_DRD_LINKCTRL);
+ 	reg &= ~LINKCTRL_FORCE_PHYSTATUS;
+@@ -1528,6 +1549,11 @@ static void exynos850_usbdrd_utmi_init(struct exynos5_usbdrd_phy *phy_drd)
+ 	 * the PHY clock is not gated by the hardware.
+ 	 */
+ 	reg = readl(regs_base + EXYNOS850_DRD_LINKCTRL);
++	reg |= LINKCTRL_DIS_QACT_LINKGATE | LINKCTRL_DIS_QACT_ID0 |
++	       LINKCTRL_DIS_QACT_VBUS_VALID | LINKCTRL_DIS_QACT_BVALID;
++	reg &= ~LINKCTRL_FORCE_QACT;
++	writel(reg, regs_base + EXYNOS850_DRD_LINKCTRL);
++	fsleep(500);
+ 	reg |= LINKCTRL_FORCE_QACT;
+ 	writel(reg, regs_base + EXYNOS850_DRD_LINKCTRL);
+ 
+@@ -1617,9 +1643,14 @@ static void exynos850_usbdrd_utmi_init(struct exynos5_usbdrd_phy *phy_drd)
+ 
+ 	/* Disable single ended signal out */
+ 	reg = readl(regs_base + EXYNOS850_DRD_HSP);
+-	reg &= ~HSP_FSV_OUT_EN;
++	reg &= ~(HSP_FSV_OUT_EN | HSP_FSVM_OUT_EN);
+ 	writel(reg, regs_base + EXYNOS850_DRD_HSP);
+ 
++	/* Select internal OVC (disable external OVC IO pin) */
++	reg = readl(regs_base + EXYNOS850_DRD_LINKPORT);
++	reg |= LINKPORT_HOST_PORT_OVCR_U3_SEL | LINKPORT_HOST_PORT_OVCR_U2_SEL;
++	writel(reg, regs_base + EXYNOS850_DRD_LINKPORT);
++
+ 	if (ss_ports)
+ 		exynos5_usbdrd_usb_v3p1_pipe_override(phy_drd);
+ }
+@@ -1717,6 +1748,8 @@ static void exynos5_usbdrd_gs101_pipe3_init(struct exynos5_usbdrd_phy *phy_drd)
+ 
+ 	if (!exynos5_usbdrd_usbdp_g2_v4_pma_check_pll_lock(phy_drd))
+ 		exynos5_usbdrd_usbdp_g2_v4_pma_check_cdr_lock(phy_drd);
++
++	phy_drd->pipe3_ready = true;
+ }
+ 
+ static int exynos5_usbdrd_gs101_phy_init(struct phy *phy)
+@@ -1758,16 +1791,141 @@ static int exynos5_usbdrd_gs101_phy_exit(struct phy *phy)
+ 
+ 	exynos5_usbdrd_phy_isol(inst, true);
+ 
+-	if (inst->phy_cfg->id != EXYNOS5_DRDPHY_UTMI)
++	if (inst->phy_cfg->id != EXYNOS5_DRDPHY_UTMI) {
++		phy_drd->pipe3_ready = false;
+ 		return 0;
++	}
+ 
+ 	return regulator_bulk_disable(phy_drd->drv_data->n_regulators,
+ 				      phy_drd->regulators);
+ }
+ 
++static bool exynos5_usbdrd_is_host_mode(enum phy_mode mode)
++{
++	switch (mode) {
++	case PHY_MODE_USB_HOST:
++	case PHY_MODE_USB_HOST_LS:
++	case PHY_MODE_USB_HOST_FS:
++	case PHY_MODE_USB_HOST_HS:
++	case PHY_MODE_USB_HOST_SS:
++		return true;
++	default:
++		return false;
++	}
++}
++
++static void exynos5_usbdrd_gs101_apply_utmi_mode(struct exynos5_usbdrd_phy *phy_drd)
++{
++	void __iomem * const regs_base = phy_drd->reg_phy;
++	u32 utmi, hsp;
++
++	utmi = readl(regs_base + EXYNOS850_DRD_UTMI);
++	hsp = readl(regs_base + EXYNOS850_DRD_HSP);
++
++	if (exynos5_usbdrd_is_host_mode(phy_drd->mode)) {
++		/* Host mode: enable DP/DM pulldowns, clear forced BVALID/VBUSVALID & D+ pullup */
++		utmi &= ~(UTMI_FORCE_VBUSVALID | UTMI_FORCE_BVALID);
++		utmi |= UTMI_DP_PULLDOWN | UTMI_DM_PULLDOWN;
++		hsp &= ~(HSP_VBUSVLDEXTSEL | HSP_VBUSVLDEXT |
++			 HSP_FSV_OUT_EN | HSP_FSVM_OUT_EN);
++		if (readl(regs_base + EXYNOS850_DRD_SECPMACTL) & SECPMACTL_PMA_LOW_PWR) {
++			u32 crst = readl(regs_base + EXYNOS850_DRD_CLKRST);
++
++			if (crst & CLKRST_LINK_PCLK_SEL) {
++				crst &= ~CLKRST_LINK_PCLK_SEL;
++				writel(crst, regs_base + EXYNOS850_DRD_CLKRST);
++				(void)readl(regs_base + EXYNOS850_DRD_CLKRST);
++				fsleep(3500);
++			}
++		}
++	} else if (phy_drd->orientation == TYPEC_ORIENTATION_NONE) {
++		utmi &= ~(UTMI_FORCE_VBUSVALID | UTMI_FORCE_BVALID |
++			  UTMI_DP_PULLDOWN | UTMI_DM_PULLDOWN);
++		hsp |= HSP_VBUSVLDEXTSEL;
++		hsp &= ~HSP_VBUSVLDEXT;
++	} else {
++		utmi &= ~(UTMI_DP_PULLDOWN | UTMI_DM_PULLDOWN);
++		utmi |= UTMI_FORCE_VBUSVALID | UTMI_FORCE_BVALID;
++		hsp |= HSP_VBUSVLDEXTSEL | HSP_VBUSVLDEXT;
++	}
++
++	writel(utmi, regs_base + EXYNOS850_DRD_UTMI);
++	writel(hsp, regs_base + EXYNOS850_DRD_HSP);
++	(void)readl(regs_base + EXYNOS850_DRD_HSP);
++	if (exynos5_usbdrd_is_host_mode(phy_drd->mode))
++		fsleep(1000);
++
++	dev_dbg(phy_drd->dev, "UTMI mode=%d orien=%d -> UTMI=0x%08x HSP=0x%08x\n",
++		phy_drd->mode, phy_drd->orientation, utmi, hsp);
++}
++
++static int exynos5_usbdrd_gs101_phy_power_on(struct phy *phy)
++{
++	struct phy_usb_instance *inst = phy_get_drvdata(phy);
++	struct exynos5_usbdrd_phy *phy_drd = to_usbdrd_phy(inst);
++	int ret;
++
++	ret = clk_bulk_prepare_enable(phy_drd->drv_data->n_clks,
++				      phy_drd->clks);
++	if (ret)
++		return ret;
++
++	ret = clk_bulk_prepare_enable(phy_drd->drv_data->n_core_clks,
++				      phy_drd->core_clks);
++	if (ret) {
++		clk_bulk_disable_unprepare(phy_drd->drv_data->n_clks,
++					   phy_drd->clks);
++		return ret;
++	}
++
++	return 0;
++}
++
++static int exynos5_usbdrd_gs101_phy_power_off(struct phy *phy)
++{
++	struct phy_usb_instance *inst = phy_get_drvdata(phy);
++	struct exynos5_usbdrd_phy *phy_drd = to_usbdrd_phy(inst);
++
++	clk_bulk_disable_unprepare(phy_drd->drv_data->n_core_clks,
++				   phy_drd->core_clks);
++	clk_bulk_disable_unprepare(phy_drd->drv_data->n_clks,
++				   phy_drd->clks);
++
++	return 0;
++}
++
++static int exynos5_usbdrd_gs101_phy_set_mode(struct phy *phy,
++					     enum phy_mode mode, int submode)
++{
++	struct phy_usb_instance *inst = phy_get_drvdata(phy);
++	struct exynos5_usbdrd_phy *phy_drd = to_usbdrd_phy(inst);
++	int ret;
++
++	if (inst->phy_cfg->id != EXYNOS5_DRDPHY_UTMI)
++		return 0;
++
++	ret = clk_bulk_prepare_enable(phy_drd->drv_data->n_clks, phy_drd->clks);
++	if (ret) {
++		dev_err(phy_drd->dev, "Failed to enable PHY clock(s) for set_mode\n");
++		return ret;
++	}
++
++	scoped_guard(mutex, &phy_drd->phy_mutex) {
++		phy_drd->mode = mode;
++		exynos5_usbdrd_gs101_apply_utmi_mode(phy_drd);
++	}
++
++	clk_bulk_disable_unprepare(phy_drd->drv_data->n_clks, phy_drd->clks);
++
++	return 0;
++}
++
+ static const struct phy_ops gs101_usbdrd_phy_ops = {
+ 	.init		= exynos5_usbdrd_gs101_phy_init,
+ 	.exit		= exynos5_usbdrd_gs101_phy_exit,
++	.power_on	= exynos5_usbdrd_gs101_phy_power_on,
++	.power_off	= exynos5_usbdrd_gs101_phy_power_off,
++	.set_mode	= exynos5_usbdrd_gs101_phy_set_mode,
+ 	.owner		= THIS_MODULE,
+ };
+ 
+@@ -1851,29 +2009,13 @@ static int exynos5_usbdrd_orien_sw_set(struct typec_switch_dev *sw,
+ 	}
+ 
+ 	scoped_guard(mutex, &phy_drd->phy_mutex) {
+-		void __iomem * const regs_base = phy_drd->reg_phy;
+-		unsigned int reg;
+-
+-		if (orientation == TYPEC_ORIENTATION_NONE) {
+-			reg = readl(regs_base + EXYNOS850_DRD_UTMI);
+-			reg &= ~(UTMI_FORCE_VBUSVALID | UTMI_FORCE_BVALID);
+-			writel(reg, regs_base +  EXYNOS850_DRD_UTMI);
+-
+-			reg = readl(regs_base + EXYNOS850_DRD_HSP);
+-			reg |= HSP_VBUSVLDEXTSEL;
+-			reg &= ~HSP_VBUSVLDEXT;
+-			writel(reg, regs_base + EXYNOS850_DRD_HSP);
+-		} else {
+-			reg = readl(regs_base + EXYNOS850_DRD_UTMI);
+-			reg |= UTMI_FORCE_VBUSVALID | UTMI_FORCE_BVALID;
+-			writel(reg, regs_base +  EXYNOS850_DRD_UTMI);
+-
+-			reg = readl(regs_base + EXYNOS850_DRD_HSP);
+-			reg |= HSP_VBUSVLDEXTSEL | HSP_VBUSVLDEXT;
+-			writel(reg, regs_base + EXYNOS850_DRD_HSP);
+-		}
+-
+ 		phy_drd->orientation = orientation;
++		if (orientation == TYPEC_ORIENTATION_NONE)
++			phy_drd->mode = PHY_MODE_INVALID;
++		exynos5_usbdrd_gs101_apply_utmi_mode(phy_drd);
++		if (phy_drd->pipe3_ready && phy_drd->reg_pma &&
++		    orientation != TYPEC_ORIENTATION_NONE)
++			exynos5_usbdrd_usbdp_g2_v4_pma_lane_mux_sel(phy_drd);
+ 	}
+ 
+ 	clk_bulk_disable_unprepare(phy_drd->drv_data->n_clks, phy_drd->clks);
+diff --git a/drivers/power/supply/max77759_charger.c b/drivers/power/supply/max77759_charger.c
+index 62f9e23d6..9df54af69 100644
+--- a/drivers/power/supply/max77759_charger.c
++++ b/drivers/power/supply/max77759_charger.c
+@@ -448,6 +448,13 @@ static int enable_chgin_otg(struct regulator_dev *rdev)
+ {
+ 	struct max77759_charger *chg = rdev_get_drvdata(rdev);
+ 
++	/*
++	 * If a user swaps quickly from a charger/PC to an OTG device before
++	 * psy_work turns buck mode off, transition safely through MODE_OFF.
++	 */
++	if (chg->mode == MAX77759_CHGR_MODE_CHG_BUCK_ON)
++		charger_set_mode(chg, MAX77759_CHGR_MODE_OFF);
++
+ 	return charger_set_mode(chg, MAX77759_CHGR_MODE_OTG_BOOST_ON);
+ }
+ 
+@@ -619,6 +626,14 @@ static void psy_work_item(struct work_struct *work)
+ 		goto err;
+ 	}
+ 
++	/*
++	 * tcpm reports 0 for a Default-USB-power source (plain PC port or
++	 * USB-A charger) when the TCPC has no BC1.2 detection, which would
++	 * leave the buck off. Fall back to the USB 2.0 default of 500 mA.
++	 */
++	if (online.intval && !current_limit.intval)
++		current_limit.intval = 500000;
++
+ 	if (online.intval && current_limit.intval) {
+ 		ret = set_input_current_limit(chg, current_limit.intval);
+ 		if (ret) {
+@@ -628,7 +643,8 @@ static void psy_work_item(struct work_struct *work)
+ 		}
+ 
+ 		charger_set_mode(chg, MAX77759_CHGR_MODE_CHG_BUCK_ON);
+-	} else {
++	} else if (chg->mode != MAX77759_CHGR_MODE_OTG_BOOST_ON) {
++		/* Do not turn off active 5V OTG boost when tcpm reports sink offline */
+ 		charger_set_mode(chg, MAX77759_CHGR_MODE_OFF);
+ 	}
+ 
+@@ -643,7 +659,8 @@ static void psy_work_item(struct work_struct *work)
+ 	return;
+ 
+ err:
+-	charger_set_mode(chg, MAX77759_CHGR_MODE_OFF);
++	if (chg->mode != MAX77759_CHGR_MODE_OTG_BOOST_ON)
++		charger_set_mode(chg, MAX77759_CHGR_MODE_OFF);
+ 	scoped_guard(mutex, &chg->retry_lock) {
+ 		if (chg->psy_work_retry_cnt >= MAX_NUM_RETRIES) {
+ 			dev_err(chg->dev, "chg psy work failed, giving up\n");
+@@ -766,6 +783,25 @@ static int max77759_charger_probe(struct platform_device *pdev)
+ 	return max77759_init_irqhandler(chg);
+ }
+ 
++/*
++ * The charger keeps CHG_CNFG_00 while the SoC is off. Probe and cable
++ * removal leave it in MODE_OFF, so a phone shut down while unplugged would
++ * not charge from a cable inserted later. Hand it back in the charge+buck
++ * mode the bootloader expects, with a USB 2.0-safe input limit.
++ */
++static void max77759_charger_shutdown(struct platform_device *pdev)
++{
++	struct max77759_charger *chg = platform_get_drvdata(pdev);
++
++	if (!chg)
++		return;
++
++	cancel_delayed_work_sync(&chg->psy_work);
++	set_input_current_limit(chg, 500000);
++	charger_set_mode(chg, MAX77759_CHGR_MODE_OFF);
++	charger_set_mode(chg, MAX77759_CHGR_MODE_CHG_BUCK_ON);
++}
++
+ static const struct platform_device_id max77759_charger_id[] = {
+ 	{ .name = "max77759-charger" },
+ 	{ }
+@@ -778,6 +814,7 @@ static struct platform_driver max77759_charger_driver = {
+ 		.probe_type = PROBE_PREFER_ASYNCHRONOUS,
+ 	},
+ 	.probe = max77759_charger_probe,
++	.shutdown = max77759_charger_shutdown,
+ 	.id_table = max77759_charger_id,
+ };
+ module_platform_driver(max77759_charger_driver);
+diff --git a/drivers/usb/dwc3/core.c b/drivers/usb/dwc3/core.c
+index ceb49f2f8..5136e5a8c 100644
+--- a/drivers/usb/dwc3/core.c
++++ b/drivers/usb/dwc3/core.c
+@@ -162,6 +162,11 @@ void dwc3_set_prtcap(struct dwc3 *dwc, u32 mode, bool ignore_susphy)
+ }
+ EXPORT_SYMBOL_GPL(dwc3_set_prtcap);
+ 
++static int dwc3_phy_setup(struct dwc3 *dwc);
++static void dwc3_core_setup_global_control(struct dwc3 *dwc);
++static void dwc3_frame_length_adjustment(struct dwc3 *dwc);
++static void dwc3_ref_clk_period(struct dwc3 *dwc);
++
+ static void __dwc3_set_mode(struct work_struct *work)
+ {
+ 	struct dwc3 *dwc = work_to_dwc(work);
+@@ -241,18 +246,56 @@ static void __dwc3_set_mode(struct work_struct *work)
+ 
+ 	switch (desired_dr_role) {
+ 	case DWC3_GCTL_PRTCAP_HOST:
++		if (dwc->usb2_phy)
++			otg_set_vbus(dwc->usb2_phy->otg, true);
++
++		for (i = 0; i < dwc->num_usb2_ports; i++)
++			phy_set_mode(dwc->usb2_generic_phy[i], PHY_MODE_USB_HOST);
++		for (i = 0; i < dwc->num_usb3_ports; i++)
++			phy_set_mode(dwc->usb3_generic_phy[i], PHY_MODE_USB_HOST);
++
++		/*
++		 * Re-apply DWC3 core/PHY/clock config after GCTL.CORESOFTRESET
++		 * and match Exynos/GS101 host-mode settings.
++		 */
++		dwc3_phy_setup(dwc);
++		dwc3_core_setup_global_control(dwc);
++		dwc3_frame_length_adjustment(dwc);
++		dwc3_ref_clk_period(dwc);
++
++		reg = dwc3_readl(dwc, DWC3_GSBUSCFG0);
++		reg &= ~DWC3_GSBUSCFG0_INCRBRSTENA;
++		reg |= DWC3_GSBUSCFG0_INCR16BRSTENA |
++		       DWC3_GSBUSCFG0_INCR8BRSTENA |
++		       DWC3_GSBUSCFG0_INCR4BRSTENA;
++		dwc3_writel(dwc, DWC3_GSBUSCFG0, reg);
++
++		reg = dwc3_readl(dwc, DWC3_GUCTL);
++		reg |= BIT(14); /* USBHSTINAUTORETRYEN */
++		if (DWC3_VER_IS(DWC31, 180A)) {
++			reg &= ~DWC3_GUCTL_REFCLKPER_MASK;
++			reg |= (0x34 << DWC3_GUCTL_REFCLKPER_SEL);
++		}
++		dwc3_writel(dwc, DWC3_GUCTL, reg);
++
++		if (DWC3_VER_IS(DWC31, 180A)) {
++			reg = dwc3_readl(dwc, DWC3_GFLADJ);
++			reg |= DWC3_GFLADJ_30MHZ_SDBND_SEL;
++			dwc3_writel(dwc, DWC3_GFLADJ, reg);
++		}
++
++		reg = dwc3_readl(dwc, DWC3_GCTL);
++		reg |= DWC3_GCTL_DSBLCLKGTNG;
++		reg &= ~DWC3_GCTL_PRTCAPDIR(DWC3_GCTL_PRTCAP_OTG);
++		reg |= DWC3_GCTL_PRTCAPDIR(DWC3_GCTL_PRTCAP_HOST);
++		dwc3_writel(dwc, DWC3_GCTL, reg);
++		(void)dwc3_readl(dwc, DWC3_GCTL);
++		usleep_range(1000, 1500);
++
+ 		ret = dwc3_host_init(dwc);
+ 		if (ret) {
+ 			dev_err(dwc->dev, "failed to initialize host\n");
+ 		} else {
+-			if (dwc->usb2_phy)
+-				otg_set_vbus(dwc->usb2_phy->otg, true);
+-
+-			for (i = 0; i < dwc->num_usb2_ports; i++)
+-				phy_set_mode(dwc->usb2_generic_phy[i], PHY_MODE_USB_HOST);
+-			for (i = 0; i < dwc->num_usb3_ports; i++)
+-				phy_set_mode(dwc->usb3_generic_phy[i], PHY_MODE_USB_HOST);
+-
+ 			if (dwc->dis_split_quirk) {
+ 				reg = dwc3_readl(dwc, DWC3_GUCTL3);
+ 				reg |= DWC3_GUCTL3_SPLITDISABLE;
+diff --git a/drivers/usb/typec/tcpm/tcpci.c b/drivers/usb/typec/tcpm/tcpci.c
+index 7ac7000b2..bd0ce0264 100644
+--- a/drivers/usb/typec/tcpm/tcpci.c
++++ b/drivers/usb/typec/tcpm/tcpci.c
+@@ -474,6 +474,9 @@ static int tcpci_set_roles(struct tcpc_dev *tcpc, bool attached,
+ 	if (ret < 0)
+ 		return ret;
+ 
++	if (tcpci->data->set_roles)
++		tcpci->data->set_roles(tcpci, tcpci->data, attached, role, data);
++
+ 	return 0;
+ }
+ 
+diff --git a/drivers/usb/typec/tcpm/tcpci_maxim.h b/drivers/usb/typec/tcpm/tcpci_maxim.h
+index b314606eb..cbdcc2115 100644
+--- a/drivers/usb/typec/tcpm/tcpci_maxim.h
++++ b/drivers/usb/typec/tcpm/tcpci_maxim.h
+@@ -60,6 +60,8 @@ struct max_tcpci_chip {
+ 	struct tcpm_port *port;
+ 	enum contamiant_state contaminant_state;
+ 	bool veto_vconn_swap;
++	bool attached;
++	bool host_mode;
+ 	struct regulator *vbus_reg;
+ };
+ 
+diff --git a/drivers/usb/typec/tcpm/tcpci_maxim_core.c b/drivers/usb/typec/tcpm/tcpci_maxim_core.c
+index 998693a61..7bb6f48bd 100644
+--- a/drivers/usb/typec/tcpm/tcpci_maxim_core.c
++++ b/drivers/usb/typec/tcpm/tcpci_maxim_core.c
+@@ -21,6 +21,8 @@
+ #define PD_ACTIVITY_TIMEOUT_MS				10000
+ 
+ #define TCPC_VENDOR_ALERT				0x80
++#define TCPC_VENDOR_BC_CTRL1				0x8f
++#define TCPC_VENDOR_BC_CTRL1_CHGDETEN			BIT(0)
+ #define TCPC_VENDOR_USBSW_CTRL				0x93
+ #define TCPC_VENDOR_USBSW_CTRL_ENABLE_USB_DATA		0x9
+ #define TCPC_VENDOR_USBSW_CTRL_DISABLE_USB_DATA		0
+@@ -299,6 +301,16 @@ static void max_tcpci_set_partner_usb_comm_capable(struct tcpci *tcpci, struct t
+ 	struct max_tcpci_chip *chip = tdata_to_max_tcpci(data);
+ 	int ret;
+ 
++	/*
++	 * In USB Host mode, D+/D- must stay connected to the SoC even when a
++	 * PD hub/dock forwards a charger's Source Caps with USB_COMM=0.
++	 */
++	if (chip->host_mode && !capable) {
++		dev_dbg(chip->dev,
++			"Host mode active: keeping USBSW enabled despite USB_COMM=0\n");
++		capable = true;
++	}
++
+ 	ret = max_tcpci_write8(chip, TCPC_VENDOR_USBSW_CTRL, capable ?
+ 			       TCPC_VENDOR_USBSW_CTRL_ENABLE_USB_DATA :
+ 			       TCPC_VENDOR_USBSW_CTRL_DISABLE_USB_DATA);
+@@ -307,6 +319,33 @@ static void max_tcpci_set_partner_usb_comm_capable(struct tcpci *tcpci, struct t
+ 		dev_err(chip->dev, "Failed to enable USB switches");
+ }
+ 
++static void max_tcpci_set_roles(struct tcpci *tcpci, struct tcpci_data *data,
++				bool attached, enum typec_role role,
++				enum typec_data_role data_role)
++{
++	struct max_tcpci_chip *chip = tdata_to_max_tcpci(data);
++	int ret;
++
++	chip->attached = attached;
++	chip->host_mode = attached && (data_role == TYPEC_HOST);
++
++	if (attached) {
++		/* Disable BC1.2 charger detection so it cannot interfere with D+/D- */
++		regmap_update_bits(chip->data.regmap, TCPC_VENDOR_BC_CTRL1,
++				   TCPC_VENDOR_BC_CTRL1_CHGDETEN, 0);
++		ret = max_tcpci_write8(chip, TCPC_VENDOR_USBSW_CTRL,
++				       TCPC_VENDOR_USBSW_CTRL_ENABLE_USB_DATA);
++		if (ret < 0)
++			dev_err(chip->dev, "Failed to connect USBSW on role %d: %d\n",
++				data_role, ret);
++	} else {
++		ret = max_tcpci_write8(chip, TCPC_VENDOR_USBSW_CTRL,
++				       TCPC_VENDOR_USBSW_CTRL_DISABLE_USB_DATA);
++		if (ret < 0)
++			dev_err(chip->dev, "Failed to disconnect USBSW: %d\n", ret);
++	}
++}
++
+ static irqreturn_t _max_tcpci_irq(struct max_tcpci_chip *chip, u16 status)
+ {
+ 	u16 mask;
+@@ -520,6 +559,7 @@ static int max_tcpci_probe(struct i2c_client *client)
+ 	chip->data.auto_discharge_disconnect = true;
+ 	chip->data.vbus_vsafe0v = true;
+ 	chip->data.set_partner_usb_comm_capable = max_tcpci_set_partner_usb_comm_capable;
++	chip->data.set_roles = max_tcpci_set_roles;
+ 	chip->data.check_contaminant = max_tcpci_check_contaminant;
+ 	chip->data.cable_comm_capable = true;
+ 	chip->data.attempt_vconn_swap_discovery = max_tcpci_attempt_vconn_swap_discovery;
+diff --git a/include/linux/usb/tcpci.h b/include/linux/usb/tcpci.h
+index f7f5cfbde..ffc597acc 100644
+--- a/include/linux/usb/tcpci.h
++++ b/include/linux/usb/tcpci.h
+@@ -225,6 +225,9 @@ struct tcpci_data {
+ 	void (*frs_sourcing_vbus)(struct tcpci *tcpci, struct tcpci_data *data);
+ 	void (*set_partner_usb_comm_capable)(struct tcpci *tcpci, struct tcpci_data *data,
+ 					     bool capable);
++	void (*set_roles)(struct tcpci *tcpci, struct tcpci_data *data,
++			  bool attached, enum typec_role role,
++			  enum typec_data_role data_role);
+ 	void (*check_contaminant)(struct tcpci *tcpci, struct tcpci_data *data);
+ 	bool (*attempt_vconn_swap_discovery)(struct tcpci *tcpci, struct tcpci_data *data);
+ };

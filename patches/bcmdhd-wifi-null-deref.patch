@@ -1,0 +1,112 @@
+diff --git a/bcmdhd/wl_cfg80211.c b/bcmdhd/wl_cfg80211.c
+index 52b780b6b..fd678ecd2 100644
+--- a/bcmdhd/wl_cfg80211.c
++++ b/bcmdhd/wl_cfg80211.c
+@@ -6975,7 +6975,10 @@ wl_cfg80211_disconnect(struct wiphy *wiphy, struct net_device *dev,
+ 	connected = wl_get_drv_status(cfg, CONNECTED, dev);
+ 	conn_in_progress = wl_get_drv_status(cfg, CONNECTING, dev);
+ 	curbssid = wl_read_prof(cfg, dev, WL_PROF_BSSID);
+-	act = *(bool *) wl_read_prof(cfg, dev, WL_PROF_ACT);
++	{
++		bool *act_ptr = (bool *)wl_read_prof(cfg, dev, WL_PROF_ACT);
++		act = act_ptr ? *act_ptr : false;
++	}
+ 	WL_INFORM_MEM(("disconnect in connect state [%d:%d:%d]. reason:%d\n",
+ 		connected, conn_in_progress, act, reason_code));
+ 	if (connected || conn_in_progress) {
+@@ -8609,6 +8612,10 @@ wl_cfg80211_dump_station(struct wiphy *wiphy, struct net_device *ndev,
+ 
+ 	WL_DBG(("%s: enter, idx=%d\n", __FUNCTION__, idx));
+ 
++	if (!ndev)
++		return -EOPNOTSUPP;
++	RETURN_EIO_IF_NOT_UP(cfg);
++
+ 	if (idx == 0) {
+ 		assoc_maclist->count = MAX_NUM_OF_ASSOCIATED_DEV;
+ 		err = wldev_ioctl_get(ndev, WLC_GET_ASSOCLIST,
+@@ -11178,11 +11185,19 @@ static int wl_cfg80211_dump_survey(struct wiphy *wiphy, struct net_device *ndev,
+ 
+ static int wl_op_get_station(struct wiphy *wiphy, struct wireless_dev *wdev,
+ 	const u8 *mac, struct station_info *sinfo)
+-{ return wl_cfg80211_get_station(wiphy, wdev->netdev, mac, sinfo); }
++{
++	if (!wdev || !wdev->netdev)
++		return -EOPNOTSUPP;
++	return wl_cfg80211_get_station(wiphy, wdev->netdev, mac, sinfo);
++}
+ 
+ static int wl_op_dump_station(struct wiphy *wiphy, struct wireless_dev *wdev,
+ 	int idx, u8 *mac, struct station_info *sinfo)
+-{ return wl_cfg80211_dump_station(wiphy, wdev->netdev, idx, mac, sinfo); }
++{
++	if (!wdev || !wdev->netdev)
++		return -EOPNOTSUPP;
++	return wl_cfg80211_dump_station(wiphy, wdev->netdev, idx, mac, sinfo);
++}
+ 
+ static int wl_op_set_wiphy_params(struct wiphy *wiphy, int radio_idx, u32 changed)
+ { return wl_cfg80211_set_wiphy_params(wiphy, changed); }
+@@ -11198,20 +11213,36 @@ static int wl_op_get_tx_power(struct wiphy *wiphy, struct wireless_dev *wdev,
+ static int wl_op_add_key(struct wiphy *wiphy, struct wireless_dev *wdev,
+ 	int link_id, u8 key_index, bool pairwise, const u8 *mac_addr,
+ 	struct key_params *params)
+-{ return wl_cfg80211_add_key(wiphy, wdev->netdev, link_id, key_index, pairwise, mac_addr, params); }
++{
++	if (!wdev || !wdev->netdev)
++		return -EOPNOTSUPP;
++	return wl_cfg80211_add_key(wiphy, wdev->netdev, link_id, key_index, pairwise, mac_addr, params);
++}
+ 
+ static int wl_op_del_key(struct wiphy *wiphy, struct wireless_dev *wdev,
+ 	int link_id, u8 key_index, bool pairwise, const u8 *mac_addr)
+-{ return wl_cfg80211_del_key(wiphy, wdev->netdev, link_id, key_index, pairwise, mac_addr); }
++{
++	if (!wdev || !wdev->netdev)
++		return -EOPNOTSUPP;
++	return wl_cfg80211_del_key(wiphy, wdev->netdev, link_id, key_index, pairwise, mac_addr);
++}
+ 
+ static int wl_op_get_key(struct wiphy *wiphy, struct wireless_dev *wdev,
+ 	int link_id, u8 key_index, bool pairwise, const u8 *mac_addr, void *cookie,
+ 	void (*callback)(void *cookie, struct key_params *))
+-{ return wl_cfg80211_get_key(wiphy, wdev->netdev, link_id, key_index, pairwise, mac_addr, cookie, callback); }
++{
++	if (!wdev || !wdev->netdev)
++		return -EOPNOTSUPP;
++	return wl_cfg80211_get_key(wiphy, wdev->netdev, link_id, key_index, pairwise, mac_addr, cookie, callback);
++}
+ 
+ static int wl_op_set_default_mgmt_key(struct wiphy *wiphy, struct wireless_dev *wdev,
+ 	int link_id, u8 key_index)
+-{ return wl_cfg80211_config_default_mgmt_key(wiphy, wdev->netdev, link_id, key_index); }
++{
++	if (!wdev || !wdev->netdev)
++		return -EOPNOTSUPP;
++	return wl_cfg80211_config_default_mgmt_key(wiphy, wdev->netdev, link_id, key_index);
++}
+ 
+ static int wl_op_change_beacon(struct wiphy *wiphy, struct net_device *dev,
+ 	struct cfg80211_ap_update *info)
+@@ -11219,11 +11250,19 @@ static int wl_op_change_beacon(struct wiphy *wiphy, struct net_device *dev,
+ 
+ static int wl_op_del_station(struct wiphy *wiphy, struct wireless_dev *wdev,
+ 	struct station_del_parameters *params)
+-{ return wl_cfg80211_del_station(wiphy, wdev->netdev, params); }
++{
++	if (!wdev || !wdev->netdev)
++		return -EOPNOTSUPP;
++	return wl_cfg80211_del_station(wiphy, wdev->netdev, params);
++}
+ 
+ static int wl_op_change_station(struct wiphy *wiphy, struct wireless_dev *wdev,
+ 	const u8 *mac, struct station_parameters *params)
+-{ return wl_cfg80211_change_station(wiphy, wdev->netdev, mac, params); }
++{
++	if (!wdev || !wdev->netdev)
++		return -EOPNOTSUPP;
++	return wl_cfg80211_change_station(wiphy, wdev->netdev, mac, params);
++}
+ 
+ static int wl_op_remain_on_channel(struct wiphy *wiphy, struct wireless_dev *wdev,
+ 	struct ieee80211_channel *chan, unsigned int duration, u64 *cookie,

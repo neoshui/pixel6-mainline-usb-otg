@@ -1,0 +1,11 @@
+[Unit]
+Description=Configure Pixel 6 BCM4389 Bluetooth Public Address
+After=bluetooth.target
+Before=bluetooth.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'for i in 1 2 3 4 5; do [ -d /sys/class/bluetooth/hci0 ] && break; sleep 1; done; /usr/bin/btmgmt -i hci0 public-addr 02:43:89:10:06:01 || true'
+
+[Install]
+WantedBy=multi-user.target

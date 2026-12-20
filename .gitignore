@@ -1,0 +1,30 @@
+# Build artifacts & images
+*.img
+*.img.gz
+*.dtb
+*.dtbo
+*.ko
+*.so
+*.so.*
+*.a
+*.o
+*.tar
+*.tar.gz
+*.tar.xz
+*.zip
+*.cpio
+*.cpio.gz
+out/
+build/
+out-arm64/
+
+# Secrets & local env
+.env
+*.pem
+*.key
+*.log
+
+# OS / editor
+.DS_Store
+*~
+*.swp
