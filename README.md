@@ -9,13 +9,14 @@
 | USB 3.0 SuperSpeed | ✅ 已打通 | `Bus 002` 全部 5000M；`PMA_LANE_MUX=0x3C`、`P2_U3=0x1203` |
 | 外置 SSD 读写性能 | ✅ 已验证 | 256 MiB 直读 `~299 MB/s`（8.5× vs USB 2.0 `~35 MB/s`）；64 MiB 直写+sync `~201 MB/s`；SHA-256 校验 `PASS` |
 | GPU 硬件加速 | ✅ 已启用 | 补丁版 Mesa 25.0.7（`Mali-G78` `0x9202`, `no_crc`），OpenGL ES 3.1 / Panfrost，`phoc` CPU 从 `72.3%` 降至 `~5%` |
-| 桌面环境 | ✅ 正常 | Phosh 0.46（Wayland，`1080x2400@60Hz`），触屏/鼠标跟手 |
+| 充电 / PD 快充 | ✅ 已打通 | 换双 C 线后自动握手 **`9V / 2.16A` (~19.4W)** PD 3.0；`CHG_FV_DEFAULT_MV = 4300 mV` 作为天然 ~84% 电池保护上限（旁路维持，低于阈值自动快充回补） |
+| 桌面环境 | ✅ 正常 | Phosh 0.46（Wayland，`gnome-session-manager` 完整拉起，`gsd-power` 原生亮度滑块与顶栏关机/重启可用） |
+| 远程桌面 | ✅ 正常 | **`xrdp` + `XFCE4`（端口 `3389`）** 独立横屏电脑桌面（自适应分辨率）；另有 `wayvnc-nopower`（端口 `5900`）竖屏镜像 |
 | 有线网卡 | ✅ 正常 | ASIX AX88179B（1000 Mbps 全双工） |
 | 机内 Wi-Fi | ✅ 正常 | `bcmdhd.ko`（已修 NULL 解引用，强制 `power_save off`，5GHz 稳定连接） |
 | 机内蓝牙 | ✅ 正常 | BCM4389C1（`hci0` 已上电） |
 | 亮度 / 关机 / 重启 | ✅ 正常 | `udev` 授权 `video` 组 + `brightness` 工具；`polkit` 免密关机/重启 |
 | systemd 状态 | ✅ 正常 | 0 个失败单元 |
-| 充电 | ⚠️ 维持供电 | 当前 `5V 1A`（亮屏高负载不掉电），PD 快充未拉起 |
 | 机身扬声器 / 麦克风 | ❌ 未适配 | 依赖 Google AoC 协处理器（可用蓝牙耳机 / USB 声卡） |
 | USB-C DP Alt Mode → HDMI | ❌ 硬件不支持 | Pixel 6/6 Pro/6a 物理未接线；建议用 `wayvnc` 或 DisplayLink |
 | 相机 / 基带 / 部分传感器 | ❌ 未适配 | — |
@@ -43,10 +44,17 @@
     │   ├── NetworkManager/conf.d/     # 忽略 aware_nmi* + 关闭 Wi-Fi 省电
     │   ├── phosh/phoc.ini             # DSI-1 1080x2400@60Hz
     │   ├── polkit-1/rules.d/          # 免密关机/重启
-    │   ├── systemd/system/            # 蓝牙地址、schedutil 调频、Wi-Fi 禁省电
+    │   ├── systemd/
+    │   │   ├── system/                # 蓝牙地址、schedutil 调频、Wi-Fi 禁省电
+    │   │   └── user/                  # mobi.phosh.Shell & gnome-session-manager drop-in
     │   └── udev/rules.d/              # 背光权限、禁用 USB 自动挂起
+    ├── home/pixel/
+    │   ├── .xsession                  # xrdp 独立 XFCE4 会话（隔离 D-Bus）
+    │   └── .config/
+    │       ├── wayvnc/config          # wayvnc 5900 配置
+    │       └── systemd/user/wayvnc.service # wayvnc-nopower 用户服务
     └── usr/local/bin/
-        ├── phosh-session-gs101        # 仅对 phoc 注入 /opt/mesa-gs101/lib
+        ├── phosh-session-gs101        # 仅对 phoc 注入 /opt/mesa-gs101/lib 并启动 gnome-session
         └── brightness                 # 命令行亮度调节脚本
 ```
 
@@ -64,6 +72,16 @@
 
 ### 3. Mali-G78 GPU 加速（`patches/mesa-25.0.7-gs101-g78.patch`）
 Debian 13 自带 Mesa 25.0.7 未收录 Tensor GS101 的 Mali-G78 ID（`0x9202`）。打补丁并添加 `.no_crc = true` 后在 Docker `debian:trixie` 中交叉编译安装至 `/opt/mesa-gs101/lib/`（与系统 `dpkg` 隔离），由 `/usr/local/bin/phosh-session-gs101` 仅对 `phoc` 注入环境变量。
+
+### 4. PD 快充实测与 84% 电池保护阈值
+使用双 C 线接支持 PD 3.0 的带供电扩展坞后，`tcpm` 自动从 Source PDO（`5V/1.5A`, `9V/2.16A`, `12V/2.37A`, `15V/2.6A`, `20V/2.87A`）中选中 **`9V / 2.16A` (~19.4W)**，`max77759-charger` 自动设置 `CHGIN_ILIM = 2.15A`（`CHGCC = 3.0A`）。
+- 保留 `max77759_charger.c` 默认 `CHG_FV_DEFAULT_MV = 4300 mV`：在电量达 ~84%（`~4.25V–4.30V`）时自动进入 `DONE` 停充，由 `9V/2.16A` 直接维持整机供电；低于阈值自动回充，适合长期插电使用保护电池。
+- 注意：`DONE` 期间 `CHG_OK=0`，`max77759-charger` 会显示 `status=Full` / `online=0`，实际供电状态以 `tcpm-source-psy-5-0025` 为准。
+
+### 5. `gnome-session-manager` 与远程桌面
+- **`gnome-session-manager`**：通过 user systemd drop-in 隔离 `LD_LIBRARY_PATH` / `GBM_BACKENDS_PATH` 并指定 `GSK_RENDERER=cairo`，仅让 `phoc` 加载 `/opt/mesa-gs101/lib`；`phosh-session-gs101` 恢复调用 `gnome-session --disable-acceleration-check --session=phosh`，2 秒内进入 running，恢复顶栏关机/重启及 `gsd-power` 原生亮度滑块。
+- **独立横屏远程桌面（推荐）**：安装 `xrdp` + `xorgxrdp` + `xfce4`，配合 `configs/home/pixel/.xsession`（`dbus-run-session -- startxfce4`），Remmina 走 **RDP `10.0.0.62:3389`**（`pixel` / `123456`）即可获得标准横屏电脑桌面，与手机端竖屏 Phosh 互不影响。
+- **竖屏镜像（可选）**：`wayvnc 0.9.1` 在 `phoc 0.46` 上因 `zwlr_output_power_manager_v1` 返回 `Output DSI-1 power state failure` 会一直发送 `#606060` 灰帧；将副本 `/usr/local/bin/wayvnc-nopower` 中协议名替换 1 字节跳过该接口后可正常抓取 `DSI-1` 画面（端口 `5900`）。
 
 ## 构建与启动要点
 
